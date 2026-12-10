@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printopus AR · Tạo ảnh chuyển động</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  details.panel summary { cursor: pointer; font-weight: 600; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+  .ok { color: #1e8e3e; }
+  #cardPreview { max-width: 100%; box-shadow: 0 8px 24px rgba(0,0,0,.15); margin-top: 12px; background: #fff; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-top: 12px; }
+  .gallery a { display: block; text-decoration: none; color: var(--ink); font-size: 13px; }
+  .gallery img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border: 6px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+  code { background: #f0eee9; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><span class="dot">P</span> Printopus AR</div>
+  <h1>Tạo ảnh in biết chuyển động</h1>
+  <p class="lead">Tải lên 1 tấm ảnh và 1 video. Hệ thống tạo thẻ in có khung và mã QR. Khách quét QR, hướng camera vào tấm ảnh là video chạy chồng lên ảnh, không cần cài app.</p>
+
+  <details class="panel" id="settings">
+    <summary>Cài đặt GitHub (cần làm 1 lần) <span id="settingsState" class="hint"></span></summary>
+    <p class="hint">Ảnh và video được lưu thẳng vào repo GitHub của trang này, rồi GitHub Pages phát lại. Cần một token có quyền ghi vào repo. Token chỉ lưu trên trình duyệt này.</p>
+    <ol class="hint">
+      <li>Mở <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">tạo fine-grained token</a>.</li>
+      <li>Repository access: <b>Only select repositories</b> → chọn repo của trang này.</li>
+      <li>Permissions → Repository permissions → <b>Contents: Read and write</b>. Tạo token và dán vào đây.</li>
+    </ol>
+    <input type="password" id="token" placeholder="github_pat_..." autocomplete="off">
+    <div class="grid2">
+      <input type="text" id="owner" placeholder="Tài khoản (owner)">
+      <input type="text" id="repo" placeholder="Tên repo">
+    </div>
+    <div class="actions">
+      <button id="saveSettings">Lưu và kiểm tra</button>
+    </div>
+    <div class="status" id="settingsStatus"></div>
+  </details>
+
+  <div class="panel">
+    <div class="step">Bước 1 · Video</div>
+    <label class="drop" id="videoDrop">
+      <input type="file" id="videoInput" accept="video/mp4,video/quicktime,video/webm,video/*">
+      <span id="videoHint">Bấm để chọn video (nên dài 5–15 giây, dưới 40 MB, định dạng MP4)</span>
+    </label>
+    <div class="actions" id="frameActions" style="display:none">
+      <button type="button" class="secondary" id="useFrame">Lấy khung hình đang dừng làm ảnh in</button>
+    </div>
+    <div class="status" id="videoWarn"></div>
+    <p class="hint">Mẹo: ảnh in nên chính là một khung hình của video (thường là khung đầu). Khi quét, ảnh sẽ "sống dậy" liền mạch.</p>
+  </div>
+
+  <div class="panel">
+    <div class="step">Bước 2 · Ảnh in</div>
+    <label class="drop" id="imageDrop">
+      <input type="file" id="imageInput" accept="image/jpeg,image/png,image/webp">
+      <span>Bấm để chọn ảnh (JPG/PNG), hoặc để trống: hệ thống lấy khung đầu của video</span>
+    </label>
+    <p class="hint">Ảnh nhiều chi tiết, rõ nét sẽ dễ nhận diện. Tránh ảnh quá tối, nền trơn một màu.</p>
+  </div>
+
+  <div class="panel">
+    <div class="step">Bước 3 · Tạo thẻ in</div>
+    <p class="hint" style="margin-top:8px">Tên hiển thị trên thẻ (không bắt buộc)</p>
+    <input type="text" id="title" maxlength="40" placeholder="Ví dụ: Minh & An · 12.2026">
+    <div class="actions">
+      <button id="createBtn" disabled>Tạo thẻ in có QR</button>
+    </div>
+    <div class="progress"><div id="bar"></div></div>
+    <div class="status" id="status"></div>
+  </div>
+
+  <div class="panel result" id="result">
+    <div class="step">Thẻ in</div>
+    <img id="cardPreview" alt="Thẻ in">
+    <p class="hint" id="cardSize"></p>
+    <div class="actions">
+      <button id="downloadBtn">Tải PNG (300 dpi)</button>
+      <a class="btn secondary" id="cardLink" href="#">Mở trang thẻ in</a>
+      <a class="btn secondary" id="viewLink" href="#" target="_blank">Mở trang xem AR</a>
+    </div>
+    <p class="status" id="deployStatus"></p>
+  </div>
+
+  <div class="panel">
+    <div class="step">Đã tạo</div>
+    <div class="gallery" id="gallery"><span class="hint">Chưa có tấm nào.</span></div>
+  </div>
+</div>
+
+<script type="module">
+import { Compiler } from "./lib/mindar/mindar-image.prod.js";
+import { getConfig, saveConfig, checkAccess, commitFiles, newId, viewUrl, renderCard, loadImage, fetchJson } from "./app/common.js";
+
+const $ = (id) => document.getElementById(id);
+let cfg = getConfig();
+let videoFile = null, imageBlob = null, imageSize = null, videoEl = null, imageFromUser = false;
+
+// ---------- Cài đặt ----------
+$("token").value = cfg.token;
+$("owner").value = cfg.owner;
+$("repo").value = cfg.repo;
+function settingsLabel() {
+  $("settingsState").textContent = cfg.token ? "· đã có token" : "· chưa có token";
+  $("settingsState").className = cfg.token ? "hint ok" : "hint error";
+}
+settingsLabel();
+if (!cfg.token) $("settings").open = true;
+
+$("saveSettings").addEventListener("click", async () => {
+  saveConfig({ ...cfg, owner: $("owner").value.trim(), repo: $("repo").value.trim(), token: $("token").value.trim() });
+  cfg = getConfig();
+  settingsLabel();
+  $("settingsStatus").className = "status";
+  $("settingsStatus").textContent = "Đang kiểm tra...";
+  try {
+    const repo = await checkAccess(cfg);
+    $("settingsStatus").className = "status ok";
+    $("settingsStatus").textContent = `Kết nối được repo ${repo.full_name}.`;
+    refreshButton();
+  } catch (e) {
+    $("settingsStatus").className = "status error";
+    $("settingsStatus").textContent = e.message;
+  }
+});
+
+// ---------- Chọn video / ảnh ----------
+function setStatus(text, isError = false) {
+  $("status").textContent = text;
+  $("status").className = "status" + (isError ? " error" : "");
+}
+function setBar(p) { $("bar").style.width = Math.round(p) + "%"; }
+function refreshButton() { $("createBtn").disabled = !(videoFile && imageBlob); }
+
+$("videoInput").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  videoFile = f;
+  const warn = [];
+  if (f.size > 95 * 1024 * 1024) warn.push("Video trên 95 MB, GitHub sẽ không nhận. Hãy cắt ngắn hoặc nén lại.");
+  else if (f.size > 40 * 1024 * 1024) warn.push("Video khá nặng, khách sẽ phải chờ tải lâu. Nên dưới 40 MB.");
+  if (/quicktime/.test(f.type) || /\.mov$/i.test(f.name)) warn.push("Video .MOV từ iPhone có thể không phát được trên Android. Nên xuất ra MP4 (H.264).");
+  $("videoWarn").textContent = warn.join(" ");
+  $("videoWarn").className = "status" + (warn.length ? " error" : "");
+
+  const drop = $("videoDrop");
+  drop.querySelectorAll("video,span").forEach((n) => n.remove());
+  videoEl = document.createElement("video");
+  videoEl.src = URL.createObjectURL(f);
+  videoEl.controls = true;
+  videoEl.muted = true;
+  videoEl.playsInline = true;
+  videoEl.preload = "auto";
+  drop.appendChild(videoEl);
+  $("frameActions").style.display = "flex";
+  videoEl.addEventListener("loadeddata", () => {
+    if (!imageFromUser) { videoEl.currentTime = 0.05; videoEl.addEventListener("seeked", grabFrame, { once: true }); }
+  }, { once: true });
+  refreshButton();
+});
+
+$("useFrame").addEventListener("click", (e) => { e.preventDefault(); imageFromUser = false; grabFrame(); });
+
+function grabFrame() {
+  if (!videoEl || !videoEl.videoWidth) return;
+  const c = document.createElement("canvas");
+  c.width = videoEl.videoWidth; c.height = videoEl.videoHeight;
+  c.getContext("2d").drawImage(videoEl, 0, 0);
+  c.toBlob((b) => setImage(b), "image/jpeg", 0.92);
+}
+
+$("imageInput").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  if (f) { imageFromUser = true; setImage(f); }
+});
+
+// Thu nhỏ ảnh còn cạnh dài tối đa 2000px (đủ in 10x15cm), chuẩn hoá về JPEG.
+async function setImage(blob) {
+  const bmp = await createImageBitmap(blob);
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  imageBlob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+  imageSize = { width: c.width, height: c.height };
+  const drop = $("imageDrop");
+  drop.querySelectorAll("img,span").forEach((n) => n.remove());
+  const img = document.createElement("img");
+  img.src = URL.createObjectURL(imageBlob);
+  drop.appendChild(img);
+  refreshButton();
+}
+
+// ---------- Tạo ----------
+let cardBlobUrl = null, currentId = null;
+
+$("createBtn").addEventListener("click", async () => {
+  if (!cfg.token || !cfg.owner || !cfg.repo) {
+    $("settings").open = true;
+    setStatus("Cần nhập token GitHub ở phần Cài đặt trước.", true);
+    return;
+  }
+  $("createBtn").disabled = true;
+  $("result").classList.remove("show");
+  try {
+    setBar(0);
+    setStatus("Đang phân tích ảnh để tạo target AR...");
+    const imgUrl = URL.createObjectURL(imageBlob);
+    const img = await loadImage(imgUrl);
+    const compiler = new Compiler();
+    await compiler.compileImageTargets([img], (p) => setBar(p * 0.3));
+    const targetBlob = new Blob([await compiler.exportData()], { type: "application/octet-stream" });
+
+    const id = newId();
+    currentId = id;
+    const title = $("title").value.trim();
+    const ext = (videoFile.name.match(/\.(mp4|mov|webm|m4v)$/i) || [".mp4"])[0].toLowerCase();
+    const meta = {
+      id, title, width: imageSize.width, height: imageSize.height,
+      image: "image.jpg", video: "video" + ext, videoType: videoFile.type || "video/mp4",
+      createdAt: new Date().toISOString(),
+    };
+
+    // Vẽ thẻ ngay, không cần chờ GitHub.
+    const card = renderCard(img, { title, url: viewUrl(id) });
+    const cardBlob = await new Promise((r) => card.canvas.toBlob(r, "image/png"));
+    if (cardBlobUrl) URL.revokeObjectURL(cardBlobUrl);
+    cardBlobUrl = URL.createObjectURL(cardBlob);
+
+    setStatus("Đang tải ảnh và video lên GitHub...");
+    await commitFiles(
+      cfg,
+      [
+        { path: `items/${id}/image.jpg`, blob: imageBlob },
+        { path: `items/${id}/target.mind`, blob: targetBlob },
+        { path: `items/${id}/${meta.video}`, blob: videoFile },
+        { path: `items/${id}/meta.json`, text: JSON.stringify(meta, null, 2) + "\n" },
+      ],
+      `Thêm ảnh AR ${id}${title ? ": " + title : ""}`,
+      (list) => [{ id, title, createdAt: meta.createdAt }, ...list.filter((x) => x.id !== id)],
+      (p) => setBar(30 + p * 65)
+    );
+    setBar(100);
+    setStatus("Đã lưu lên GitHub.");
+
+    $("cardPreview").src = cardBlobUrl;
+    $("cardPreview").style.width = Math.min(card.widthMm * 4, 380) + "px";
+    $("cardSize").textContent = `Thẻ ${card.widthMm} × ${card.heightMm.toFixed(0)} mm, ảnh ${card.photoW.toFixed(0)} × ${card.photoH.toFixed(0)} mm, QR 18 mm. Khi in chọn tỉ lệ 100%.`;
+    $("cardLink").href = `card.html?id=${id}`;
+    $("viewLink").href = `view.html?id=${id}`;
+    $("result").classList.add("show");
+    waitForDeploy(id);
+  } catch (err) {
+    console.error(err);
+    setStatus("Lỗi: " + err.message, true);
+  } finally {
+    refreshButton();
+  }
+});
+
+$("downloadBtn").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = cardBlobUrl;
+  a.download = `printopus-ar-${currentId}.png`;
+  a.click();
+});
+
+// GitHub Pages cần khoảng 30–90 giây để phát file mới.
+async function waitForDeploy(id) {
+  const el = $("deployStatus");
+  const start = Date.now();
+  el.className = "status";
+  while (Date.now() - start < 5 * 60 * 1000) {
+    const s = Math.round((Date.now() - start) / 1000);
+    el.textContent = `Đang chờ GitHub Pages cập nhật (${s} giây, thường mất 30–90 giây). Anh có thể in thẻ trước, QR sẽ dùng được khi xong.`;
+    try {
+      await fetchJson(`items/${id}/meta.json`);
+      el.className = "status ok";
+      el.textContent = "Đã lên mạng. Quét QR trên thẻ bằng điện thoại để thử.";
+      loadGallery();
+      return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  el.className = "status error";
+  el.textContent = "Quá 5 phút chưa thấy GitHub Pages cập nhật. Kiểm tra tab Actions của repo xem bản build có lỗi không.";
+}
+
+async function loadGallery() {
+  let list = [];
+  try { list = await fetchJson("items/index.json"); } catch {}
+  if (!list.length) return;
+  const g = $("gallery");
+  g.textContent = "";
+  for (const it of list.slice(0, 40)) {
+    const a = document.createElement("a");
+    a.href = `card.html?id=${encodeURIComponent(it.id)}`;
+    const img = document.createElement("img");
+    img.loading = "lazy";
+    img.src = `items/${encodeURIComponent(it.id)}/image.jpg`;
+    img.alt = "";
+    const cap = document.createElement("div");
+    cap.textContent = it.title || it.id;
+    a.append(img, cap);
+    g.appendChild(a);
+  }
+}
+loadGallery();
+</script>
+</body>
+</html>

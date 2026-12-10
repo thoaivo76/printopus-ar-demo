@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Printopus AR</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="style.css">
 <style>
   html, body { height: 100%; overflow: hidden; background: #000; }
   #ar { position: fixed; inset: 0; }
@@ -21,8 +21,8 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "/lib/three/build/three.module.js",
-  "three/addons/": "/lib/three/examples/jsm/"
+  "three": "./lib/three/three.module.js",
+  "three/addons/": "./lib/three/addons/"
 } }
 </script>
 </head>
@@ -46,22 +46,23 @@
 
 <script type="module">
 import * as THREE from "three";
-import { MindARThree } from "/lib/mindar/mindar-image-three.prod.js";
+import { MindARThree } from "./lib/mindar/mindar-image-three.prod.js";
 
 const $ = (id) => document.getElementById(id);
-const id = location.pathname.split("/").filter(Boolean).pop();
+const id = new URLSearchParams(location.search).get("id") || "";
 let meta;
 
 try {
-  const r = await fetch("/api/item/" + id);
+  if (!/^[a-z0-9-]{1,40}$/.test(id)) throw new Error("bad id");
+  const r = await fetch("items/" + id + "/meta.json", { cache: "no-store" });
   if (!r.ok) throw new Error("not found");
   meta = await r.json();
 } catch {
-  $("err").textContent = "Không tìm thấy ảnh này. Có thể mã QR đã cũ.";
+  $("err").textContent = "Không tìm thấy ảnh này. Nếu vừa tạo, anh đợi 1–2 phút rồi tải lại trang.";
   $("startBtn").disabled = true;
 }
 
-const base = "/media/" + id + "/";
+const base = "items/" + id + "/";
 if (meta) {
   $("poster").src = base + meta.image;
   if (meta.title) $("title").textContent = meta.title;

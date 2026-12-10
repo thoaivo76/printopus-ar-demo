@@ -1,0 +1,10 @@
+{
+  "id": "demo",
+  "title": "Demo Printopus AR",
+  "width": 960,
+  "height": 720,
+  "image": "image.jpg",
+  "video": "video.mp4",
+  "videoType": "video/mp4",
+  "createdAt": "2026-12-10T12:17:29.028Z"
+}

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printopus AR · Thẻ in</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .stage { display: flex; justify-content: center; padding: 24px; background: #ebe7df; border-radius: 16px; }
+  #cardImg { box-shadow: 0 10px 30px rgba(0,0,0,.18); background: #fff; max-width: 100%; }
+  .meta { font-size: 14px; color: var(--muted); word-break: break-all; }
+  @media print {
+    @page { margin: 10mm; }
+    body { background: #fff; }
+    .noprint { display: none !important; }
+    .wrap { padding: 0; max-width: none; }
+    .stage { padding: 0; background: none; display: block; }
+    #cardImg { box-shadow: none; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="noprint">
+    <div class="brand"><span class="dot">P</span> Printopus AR</div>
+    <h1>Thẻ in</h1>
+    <p class="lead" id="sizeText">Đang tạo thẻ...</p>
+  </div>
+  <div class="stage"><img id="cardImg" alt="Thẻ in có QR"></div>
+  <div class="noprint">
+    <div class="actions">
+      <button id="downloadBtn" disabled>Tải PNG (300 dpi)</button>
+      <button class="secondary" id="printBtn" disabled>In ngay</button>
+      <a class="btn secondary" id="viewLink" target="_blank">Mở trang xem AR</a>
+      <a class="btn secondary" href="./">Tạo tấm khác</a>
+    </div>
+    <p class="meta" id="urlText"></p>
+    <p class="hint">Khi in, chọn tỉ lệ 100% (Actual size), không chọn "Fit to page", để thẻ đúng kích thước. Camera chỉ nhận diện phần ảnh, khung và QR không ảnh hưởng.</p>
+  </div>
+</div>
+
+<script type="module">
+import { renderCard, loadImage, viewUrl } from "./app/common.js";
+
+const $ = (id) => document.getElementById(id);
+const id = new URLSearchParams(location.search).get("id") || "";
+
+try {
+  if (!/^[a-z0-9-]{1,40}$/.test(id)) throw new Error();
+  const r = await fetch(`items/${id}/meta.json`, { cache: "no-store" });
+  if (!r.ok) throw new Error();
+  const meta = await r.json();
+  const url = viewUrl(id);
+  $("viewLink").href = url;
+  $("urlText").textContent = "QR dẫn tới: " + url;
+
+  const photo = await loadImage(`items/${id}/${meta.image}`);
+  const card = renderCard(photo, { title: meta.title, url });
+  const blob = await new Promise((res) => card.canvas.toBlob(res, "image/png"));
+  const blobUrl = URL.createObjectURL(blob);
+  $("cardImg").src = blobUrl;
+  $("cardImg").style.width = card.widthMm + "mm";
+  $("sizeText").textContent = `Kích thước thẻ: ${card.widthMm} × ${card.heightMm.toFixed(0)} mm. Ảnh: ${card.photoW.toFixed(0)} × ${card.photoH.toFixed(0)} mm. QR: 18 mm.`;
+  $("downloadBtn").disabled = false;
+  $("printBtn").disabled = false;
+  $("downloadBtn").addEventListener("click", () => {
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = `printopus-ar-${id}.png`;
+    a.click();
+  });
+  $("printBtn").addEventListener("click", () => window.print());
+} catch {
+  $("sizeText").textContent = "Không tìm thấy thẻ này. Nếu vừa tạo, đợi 1–2 phút rồi tải lại trang.";
+}
+</script>
+</body>
+</html>
