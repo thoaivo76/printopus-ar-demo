@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Printopus AR</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  html, body { height: 100%; overflow: hidden; background: #000; }
+  #ar { position: fixed; inset: 0; }
+  #intro { position: fixed; inset: 0; z-index: 20; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; text-align: center; gap: 16px; }
+  #intro img { max-width: 70vw; max-height: 40vh; border: 10px solid #fff; box-shadow: 0 8px 30px rgba(0,0,0,.15); border-radius: 4px; }
+  #intro h1 { font-size: 22px; margin: 4px 0 0; }
+  #intro p { color: var(--muted); margin: 0; max-width: 340px; line-height: 1.5; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; justify-content: center; gap: 10px; padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+  .bar button { background: rgba(0,0,0,.55); backdrop-filter: blur(8px); font-size: 14px; padding: 10px 16px; }
+  #tip { position: fixed; top: 0; left: 0; right: 0; z-index: 10; color: #fff; text-align: center; padding: 14px; padding-top: max(14px, env(safe-area-inset-top)); font-size: 14px; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+  #plain { position: fixed; inset: 0; z-index: 30; background: #000; display: none; align-items: center; justify-content: center; }
+  #plain video { max-width: 100%; max-height: 100%; }
+  #plain button { position: absolute; top: 16px; right: 16px; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "/lib/three/build/three.module.js",
+  "three/addons/": "/lib/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="ar"></div>
+<div id="intro">
+  <div class="brand"><span class="dot">P</span> Printopus AR</div>
+  <img id="poster" alt="">
+  <h1 id="title">Ảnh này biết chuyển động</h1>
+  <p>Bấm bắt đầu, cho phép dùng camera, rồi hướng camera vào tấm ảnh in.</p>
+  <button id="startBtn">Bắt đầu</button>
+  <a href="#" id="plainLink" class="hint">Không quét được? Xem video trực tiếp</a>
+  <p class="status error" id="err"></p>
+</div>
+<div id="tip" style="display:none">Hướng camera vào tấm ảnh in</div>
+<div class="bar" id="controls" style="display:none">
+  <button id="soundBtn">Tắt tiếng</button>
+  <button id="plainBtn">Xem video thường</button>
+</div>
+<div id="plain"><video id="plainVideo" controls playsinline></video><button id="closePlain">Đóng</button></div>
+
+<script type="module">
+import * as THREE from "three";
+import { MindARThree } from "/lib/mindar/mindar-image-three.prod.js";
+
+const $ = (id) => document.getElementById(id);
+const id = location.pathname.split("/").filter(Boolean).pop();
+let meta;
+
+try {
+  const r = await fetch("/api/item/" + id);
+  if (!r.ok) throw new Error("not found");
+  meta = await r.json();
+} catch {
+  $("err").textContent = "Không tìm thấy ảnh này. Có thể mã QR đã cũ.";
+  $("startBtn").disabled = true;
+}
+
+const base = "/media/" + id + "/";
+if (meta) {
+  $("poster").src = base + meta.image;
+  if (meta.title) $("title").textContent = meta.title;
+}
+
+// Video dùng cho AR
+const video = document.createElement("video");
+video.setAttribute("playsinline", "");
+video.setAttribute("webkit-playsinline", "");
+video.crossOrigin = "anonymous";
+video.loop = true;
+video.preload = "auto";
+if (meta) video.src = base + meta.video;
+
+function showPlain() {
+  video.pause();
+  const pv = $("plainVideo");
+  pv.src = base + meta.video;
+  $("plain").style.display = "flex";
+  pv.play().catch(() => {});
+}
+$("plainLink").addEventListener("click", (e) => { e.preventDefault(); if (meta) showPlain(); });
+$("plainBtn").addEventListener("click", showPlain);
+$("closePlain").addEventListener("click", () => { $("plainVideo").pause(); $("plain").style.display = "none"; });
+
+$("soundBtn").addEventListener("click", () => {
+  video.muted = !video.muted;
+  $("soundBtn").textContent = video.muted ? "Bật tiếng" : "Tắt tiếng";
+});
+
+$("startBtn").addEventListener("click", async () => {
+  $("startBtn").disabled = true;
+  $("startBtn").textContent = "Đang mở camera...";
+  // Mở khoá phát video có tiếng trên iOS: phải gọi play() ngay trong lần chạm.
+  video.muted = false;
+  try { await video.play(); video.pause(); video.currentTime = 0; }
+  catch { video.muted = true; $("soundBtn").textContent = "Bật tiếng"; }
+
+  try {
+    await startAR();
+    $("intro").style.display = "none";
+    $("controls").style.display = "flex";
+    $("tip").style.display = "block";
+  } catch (err) {
+    console.error(err);
+    $("err").textContent = "Không mở được camera. Hãy cho phép quyền camera và mở trang bằng Safari (iPhone) hoặc Chrome (Android).";
+    $("startBtn").disabled = false;
+    $("startBtn").textContent = "Thử lại";
+  }
+});
+
+async function startAR() {
+  const mindar = new MindARThree({
+    container: $("ar"),
+    imageTargetSrc: base + "target.mind",
+    uiScanning: "no",
+    uiLoading: "yes",
+    filterMinCF: 0.0001,
+    filterBeta: 0.001,
+  });
+  const { renderer, scene, camera } = mindar;
+
+  const aspect = meta.width && meta.height ? meta.height / meta.width : 1;
+  const texture = new THREE.VideoTexture(video);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+
+  // Cắt video kiểu "cover" cho khớp tỉ lệ tấm ảnh.
+  function fitTexture() {
+    if (!video.videoWidth) return;
+    const va = video.videoWidth / video.videoHeight;
+    const pa = 1 / aspect;
+    if (va > pa) { texture.repeat.set(pa / va, 1); texture.offset.set((1 - pa / va) / 2, 0); }
+    else { texture.repeat.set(1, va / pa); texture.offset.set(0, (1 - va / pa) / 2); }
+  }
+  video.addEventListener("loadedmetadata", fitTexture);
+  fitTexture();
+
+  const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, opacity: 0 });
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, aspect), material);
+  const anchor = mindar.addAnchor(0);
+  anchor.group.add(plane);
+
+  let visible = false;
+  anchor.onTargetFound = () => {
+    visible = true;
+    $("tip").style.display = "none";
+    video.play().catch(() => { video.muted = true; $("soundBtn").textContent = "Bật tiếng"; video.play(); });
+  };
+  anchor.onTargetLost = () => {
+    visible = false;
+    $("tip").style.display = "block";
+    video.pause();
+  };
+
+  await mindar.start();
+  renderer.setAnimationLoop(() => {
+    // Hiện dần video khi bắt được ảnh cho mượt.
+    const goal = visible ? 1 : 0;
+    material.opacity += (goal - material.opacity) * 0.15;
+    renderer.render(scene, camera);
+  });
+}
+</script>
+</body>
+</html>

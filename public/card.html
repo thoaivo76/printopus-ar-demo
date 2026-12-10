@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Printopus AR · Thẻ in</title>
+<link rel="stylesheet" href="/style.css">
+<style>
+  .stage { display: flex; justify-content: center; padding: 24px; background: #ebe7df; border-radius: 16px; }
+  #cardImg { box-shadow: 0 10px 30px rgba(0,0,0,.18); background: #fff; max-width: 100%; }
+  .meta { font-size: 14px; color: var(--muted); word-break: break-all; }
+  @media print {
+    @page { margin: 10mm; }
+    body { background: #fff; }
+    .noprint { display: none !important; }
+    .wrap { padding: 0; max-width: none; }
+    .stage { padding: 0; background: none; display: block; }
+    #cardImg { box-shadow: none; max-width: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="noprint">
+    <div class="brand"><span class="dot">P</span> Printopus AR</div>
+    <h1>Thẻ in</h1>
+    <p class="lead" id="sizeText">Đang tạo thẻ...</p>
+  </div>
+  <div class="stage"><img id="cardImg" alt="Thẻ in có QR"></div>
+  <div class="noprint">
+    <div class="actions">
+      <button id="downloadBtn" disabled>Tải PNG (300 dpi)</button>
+      <button class="secondary" id="printBtn" disabled>In ngay</button>
+      <a class="btn secondary" id="viewLink" target="_blank">Mở trang xem AR</a>
+      <a class="btn secondary" href="/">Tạo tấm khác</a>
+    </div>
+    <p class="meta" id="urlText"></p>
+    <p class="hint">Khi in, chọn tỉ lệ 100% (Actual size), không chọn "Fit to page", để thẻ đúng kích thước. Video chỉ nhận diện phần ảnh, khung và QR không ảnh hưởng.</p>
+  </div>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const id = location.pathname.split("/").filter(Boolean).pop();
+const DPI = 300;
+const MM = DPI / 25.4; // px mỗi mm
+
+const meta = await fetch("/api/item/" + id).then((r) => (r.ok ? r.json() : null));
+if (!meta) {
+  $("sizeText").textContent = "Không tìm thấy thẻ này.";
+  throw new Error("not found");
+}
+$("viewLink").href = "/v/" + id;
+$("urlText").textContent = "QR dẫn tới: " + meta.viewUrl;
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+}
+
+const [photo, qr] = await Promise.all([
+  loadImage("/media/" + id + "/" + meta.image),
+  loadImage("/api/qr/" + id + ".png?t=" + Date.now()),
+]);
+
+// Bố cục kiểu polaroid nhỏ (đơn vị mm)
+const cardW = 76, side = 5, top = 5, band = 25, maxPhotoH = 90;
+const aspect = photo.naturalHeight / photo.naturalWidth;
+let photoW = cardW - side * 2, photoH = photoW * aspect;
+if (photoH > maxPhotoH) { photoH = maxPhotoH; photoW = photoH / aspect; }
+const cardH = top + photoH + band;
+
+const c = document.createElement("canvas");
+c.width = Math.round(cardW * MM);
+c.height = Math.round(cardH * MM);
+const ctx = c.getContext("2d");
+const px = (mm) => mm * MM;
+
+ctx.fillStyle = "#ffffff";
+ctx.fillRect(0, 0, c.width, c.height);
+// Viền cắt mảnh
+ctx.strokeStyle = "#d8d8d8";
+ctx.lineWidth = px(0.2);
+ctx.strokeRect(px(0.1), px(0.1), c.width - px(0.2), c.height - px(0.2));
+
+// Ảnh (giữ nguyên toàn bộ ảnh, không cắt, để khớp target AR)
+const photoX = (cardW - photoW) / 2;
+ctx.drawImage(photo, px(photoX), px(top), px(photoW), px(photoH));
+
+// Dải dưới: chữ bên trái, QR bên phải
+const qrSize = 18;
+const qrX = cardW - side - qrSize;
+const qrY = top + photoH + (band - qrSize) / 2;
+ctx.imageSmoothingEnabled = false;
+ctx.drawImage(qr, px(qrX), px(qrY), px(qrSize), px(qrSize));
+ctx.imageSmoothingEnabled = true;
+
+const textX = side;
+const textW = qrX - side - 3;
+let y = top + photoH + 6.5;
+ctx.fillStyle = "#1d1d1f";
+ctx.textBaseline = "top";
+const font = (w, size) => `${w} ${px(size)}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`;
+
+if (meta.title) {
+  ctx.font = font(700, 3.6);
+  y = wrap(meta.title, textX, y, textW, 4.4, 2) + 1.2;
+}
+ctx.font = font(400, 2.5);
+ctx.fillStyle = "#55555a";
+y = wrap("Quét mã QR rồi hướng camera vào ảnh để xem ảnh chuyển động", textX, y, textW, 3.2, 3);
+
+ctx.font = font(700, 2.4);
+ctx.fillStyle = "#e2574c";
+ctx.fillText("PRINTOPUS", px(textX), px(top + photoH + band - 5.5));
+
+function wrap(text, x, y, maxW, lineH, maxLines) {
+  const words = text.split(/\s+/);
+  let line = "", lines = 0;
+  for (let i = 0; i < words.length; i++) {
+    const test = line ? line + " " + words[i] : words[i];
+    if (ctx.measureText(test).width > px(maxW) && line) {
+      ctx.fillText(line, px(x), px(y));
+      y += lineH; lines++; line = words[i];
+      if (lines >= maxLines - 1) { line = words.slice(i).join(" "); break; }
+    } else line = test;
+  }
+  if (line) { ctx.fillText(line, px(x), px(y)); y += lineH; }
+  return y;
+}
+
+const blob = await new Promise((r) => c.toBlob(r, "image/png"));
+const url = URL.createObjectURL(blob);
+const img = $("cardImg");
+img.src = url;
+img.style.width = cardW + "mm";
+$("sizeText").textContent = `Kích thước thẻ: ${cardW} × ${cardH.toFixed(0)} mm. Ảnh: ${photoW.toFixed(0)} × ${photoH.toFixed(0)} mm. QR: ${qrSize} mm.`;
+
+$("downloadBtn").disabled = false;
+$("printBtn").disabled = false;
+$("downloadBtn").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `printopus-ar-${id}.png`;
+  a.click();
+});
+$("printBtn").addEventListener("click", () => window.print());
+</script>
+</body>
+</html>
